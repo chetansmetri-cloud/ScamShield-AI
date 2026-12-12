@@ -141,7 +141,11 @@ def _labeled_page_field(
     return match.group(1).strip() if match else None
 
 
-def _search_results(payload: dict[str, Any]) -> list[dict[str, Any]]:
+def _search_results(
+    payload: dict[str, Any],
+    *,
+    target_url: str | None = None,
+) -> list[dict[str, Any]]:
     raw_results = payload.get("results", [])
     if not isinstance(raw_results, list):
         return []
@@ -162,7 +166,7 @@ def _search_results(payload: dict[str, Any]) -> list[dict[str, Any]]:
         )
     return [
         {key: value for key, value in item.items() if key != "canonical_url"}
-        for item in deduplicate_url_items(normalized)
+        for item in deduplicate_url_items(normalized, target_url=target_url)
     ]
 
 
@@ -315,6 +319,18 @@ def _direct_domain_allegation(target_url: str, text: str) -> bool:
     )
 
 
+def _impersonation_warning(text: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(?:impersonat(?:e|ed|es|ing|ion)|spoof(?:ed|ing)?|"
+            r"look[- ]?alike|fake (?:website|site|company|brand)|"
+            r"cloned?\s+(?:site|website)|copycat)\b",
+            text,
+            re.IGNORECASE,
+        )
+    )
+
+
 def _brand_is_only_in_unverified_subdomain(company_name: str, host: str) -> bool:
     labels = [label for label in host.casefold().rstrip(".").split(".") if label]
     if len(labels) < 3 or _recruitment_platform(host):
@@ -381,8 +397,15 @@ def _job_search_result_is_relevant(
     company_name: str,
     offer_url: str | None,
 ) -> bool:
+    result_text = f"{result.get('title', '')}\n{result.get('snippet', '')}"
+    if _impersonation_warning(result_text):
+        if not offer_url or not domain_matches_url(
+            offer_url,
+            str(result.get("url") or ""),
+        ):
+            return False
     if _mentions_company(
-        f"{result.get('title', '')}\n{result.get('snippet', '')}",
+        result_text,
         company_name,
     ):
         return True
@@ -819,7 +842,7 @@ def _report(
 async def investigate_website(url: str, search: Search, fetch: Fetch) -> dict[str, Any]:
     hostname = urlsplit(url).hostname or url
     search_payload = await search(f'"{hostname}" scam OR complaints OR reviews')
-    search_items = _search_results(search_payload)
+    search_items = _search_results(search_payload, target_url=url)
     fetch_payload = await fetch([url])
     pages = _fetch_results(fetch_payload)
     failed_fetches = fetch_payload.get("errors", [])
@@ -860,6 +883,7 @@ async def investigate_website(url: str, search: Search, fetch: Fetch) -> dict[st
             not domain_matches_url(url, result["url"])
             and re.search(r"\b(scam|fraud|complaint|warning)\b", text, re.IGNORECASE)
             and _direct_domain_allegation(url, text)
+            and not _impersonation_warning(text)
         ):
             public_warning_results.append(result)
     if public_warning_results:
@@ -1001,7 +1025,7 @@ async def investigate_job(
     else:
         search_payload = await search_call
         fetch_payload = {"results": [], "errors": []}
-    results = _search_results(search_payload)
+    results = _search_results(search_payload, target_url=offer_url)
     pages = _fetch_results(fetch_payload, [offer_url] if offer_url else None)
     raw_fetch_errors = fetch_payload.get("errors", [])
     fetch_errors = raw_fetch_errors if isinstance(raw_fetch_errors, list) else []

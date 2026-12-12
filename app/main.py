@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import ipaddress
 import json
 import logging
@@ -47,6 +48,7 @@ from app.evidence import (
     deduplicate_url_items,
 )
 from app.investigations import investigate_job, investigate_website
+from app.nebius_explanation import generate_nebius_explanation
 from app.reporting import build_pdf_report
 from app.watchlist_monitoring import WatchlistMonitoring
 
@@ -120,6 +122,7 @@ class FetchRequest(BaseModel):
 
 class WebsiteInvestigationRequest(BaseModel):
     url: HttpUrl
+    include_ai_explanation: bool = False
 
 
 class JobInvestigationRequest(BaseModel):
@@ -205,6 +208,15 @@ def _configured_tinyfish_key() -> str:
     return (
         os.getenv("TINYFISH_API_KEY")
         or str(dotenv_values(ENV_FILE).get("TINYFISH_API_KEY") or "")
+    ).strip()
+
+
+def _configured_agent_key() -> str:
+    runtime_key = os.getenv("SCAMSHIELD_AGENT_API_KEY")
+    if runtime_key is not None:
+        return runtime_key.strip()
+    return str(
+        dotenv_values(ENV_FILE).get("SCAMSHIELD_AGENT_API_KEY") or ""
     ).strip()
 
 
@@ -657,12 +669,17 @@ async def integrations(_: dict[str, str] = Depends(get_current_user)) -> dict[st
         default_tesseract = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
         tesseract_cmd = default_tesseract if Path(default_tesseract).is_file() else None
     gemini_configured = bool(os.getenv("GEMINI_API_KEY", "").strip())
+    nebius_configured = bool(os.getenv("NEBIUS_API_KEY", "").strip())
     return {
         "tinyfish_search": {"configured": configured, "status": "credentials_available" if configured else "not_configured"},
         "tinyfish_fetch": {"configured": configured, "status": "credentials_available" if configured else "not_configured"},
         "gemini": {
             "configured": gemini_configured,
             "status": "optional_provider_ready" if gemini_configured else "optional_provider_not_configured",
+        },
+        "nebius": {
+            "configured": nebius_configured,
+            "status": "optional_provider_ready" if nebius_configured else "optional_provider_not_configured",
         },
         "virustotal": {"configured": bool(os.getenv("VIRUSTOTAL_API_KEY")), "status": "optional_provider_not_integrated"},
         "ocr": {
@@ -883,8 +900,102 @@ async def website_investigation(
     user: dict[str, str] = Depends(get_current_user),
 ) -> dict[str, Any]:
     result = await investigate_website(str(request.url), search_web, fetch_pages)
+    if request.include_ai_explanation:
+        result["nebius_explanation"] = await generate_nebius_explanation(
+            result
+        )
     result["_owner_id"] = user["id"]
     return _save_investigation(result)
+
+
+@app.post("/api/internal/agent/investigations/website")
+async def agent_website_investigation(
+    request: WebsiteInvestigationRequest,
+    agent_key: str | None = Header(
+        default=None,
+        alias="X-ScamShield-Agent-Key",
+    ),
+) -> dict[str, Any]:
+    if not agent_key:
+        raise HTTPException(
+            status_code=401,
+            detail="A ScamShield agent API key is required.",
+            headers={"WWW-Authenticate": "Agent-Key"},
+        )
+
+    configured_key = _configured_agent_key()
+    if not configured_key:
+        logger.error(
+            "operation=agent_investigation request_status=not_configured "
+            "response_status=503"
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="The ScamShield agent endpoint is not configured.",
+        )
+
+    if not hmac.compare_digest(agent_key.strip(), configured_key):
+        logger.warning(
+            "operation=agent_investigation request_status=unauthorized "
+            "response_status=401"
+        )
+        raise HTTPException(
+            status_code=401,
+            detail="The ScamShield agent API key is invalid.",
+            headers={"WWW-Authenticate": "Agent-Key"},
+        )
+
+    try:
+        safe_url = validate_external_url(str(request.url))
+    except HTTPException:
+        logger.warning(
+            "operation=agent_investigation request_status=url_rejected "
+            "response_status=422"
+        )
+        raise
+
+    hostname = urlsplit(safe_url).hostname or "unknown"
+    try:
+        report = await investigate_website(
+            safe_url,
+            search_web,
+            fetch_pages,
+        )
+    except HTTPException as exc:
+        logger.warning(
+            "operation=agent_investigation request_status=failed "
+            "target_host=%s response_status=%d",
+            hostname,
+            exc.status_code,
+        )
+        raise
+    except Exception as exc:
+        logger.error(
+            "operation=agent_investigation request_status=failed "
+            "target_host=%s error_type=%s",
+            hostname,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="The investigation could not be completed.",
+        ) from exc
+
+    if request.include_ai_explanation:
+        report["nebius_explanation"] = await generate_nebius_explanation(
+            report
+        )
+
+    logger.info(
+        "operation=agent_investigation request_status=completed "
+        "target_host=%s live_research=%s evidence_count=%d",
+        hostname,
+        str(report.get("live_research", "unknown")),
+        len(report.get("evidence", []))
+        if isinstance(report.get("evidence"), list)
+        else 0,
+    )
+    return report
 
 
 @app.post("/api/investigations/intelligence")

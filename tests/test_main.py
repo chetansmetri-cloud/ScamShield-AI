@@ -731,6 +731,93 @@ class TinyFishRouteTests(unittest.TestCase):
         )
 
 
+class AgentWebsiteInvestigationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = TestClient(app)
+        app.dependency_overrides.pop(get_current_user, None)
+        self.key_patch = patch.dict(
+            os.environ,
+            {"SCAMSHIELD_AGENT_API_KEY": "test-agent-secret"},
+        )
+        self.key_patch.start()
+        self.addCleanup(self.key_patch.stop)
+
+    def test_missing_agent_api_key_is_rejected(self) -> None:
+        response = self.client.post(
+            "/api/internal/agent/investigations/website",
+            json={"url": "https://example.com"},
+        )
+        self.assertEqual(response.status_code, 401)
+        self.assertIn("agent API key", response.json()["detail"])
+
+    def test_incorrect_agent_api_key_is_rejected(self) -> None:
+        response = self.client.post(
+            "/api/internal/agent/investigations/website",
+            headers={"X-ScamShield-Agent-Key": "wrong-secret"},
+            json={"url": "https://example.com"},
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_valid_agent_api_key_returns_existing_investigation_report(self) -> None:
+        report = {
+            "id": "agent-test-report",
+            "created_at": "2026-12-12T12:00:00+00:00",
+            "investigation_type": "website",
+            "target": "https://example.com",
+            "risk_score": 8,
+            "risk_category": "Low risk indicators",
+            "indicators": [],
+            "evidence": [],
+            "sources": [],
+            "live_research": "completed",
+        }
+        investigator = AsyncMock(return_value=report)
+        with patch("app.main.validate_external_url", return_value="https://example.com"):
+            with patch("app.main.investigate_website", new=investigator):
+                with patch("app.main.store.save") as save:
+                    response = self.client.post(
+                        "/api/internal/agent/investigations/website",
+                        headers={"X-ScamShield-Agent-Key": "test-agent-secret"},
+                        json={"url": "https://example.com"},
+                    )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), report)
+        investigator.assert_awaited_once()
+        save.assert_not_called()
+        self.assertNotIn("_owner_id", response.json())
+
+    def test_invalid_url_is_rejected_before_investigation(self) -> None:
+        investigator = AsyncMock()
+        with patch("app.main.investigate_website", new=investigator):
+            response = self.client.post(
+                "/api/internal/agent/investigations/website",
+                headers={"X-ScamShield-Agent-Key": "test-agent-secret"},
+                json={"url": "http://127.0.0.1"},
+            )
+
+        self.assertEqual(response.status_code, 422)
+        investigator.assert_not_awaited()
+
+    def test_investigation_http_error_is_returned_without_invented_report(self) -> None:
+        investigator = AsyncMock(
+            side_effect=HTTPException(
+                status_code=502,
+                detail="TinyFish request failed.",
+            )
+        )
+        with patch("app.main.validate_external_url", return_value="https://example.com"):
+            with patch("app.main.investigate_website", new=investigator):
+                response = self.client.post(
+                    "/api/internal/agent/investigations/website",
+                    headers={"X-ScamShield-Agent-Key": "test-agent-secret"},
+                    json={"url": "https://example.com"},
+                )
+
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json()["detail"], "TinyFish request failed.")
+
+
 class AuthRouteTests(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()

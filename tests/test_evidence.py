@@ -48,7 +48,12 @@ class EvidenceRelevanceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(report["risk_score"], 0)
         self.assertFalse(report["indicators"])
-        self.assertEqual(report["evidence"][0]["relevance"], "unrelated_not_scored")
+        self.assertTrue(
+            any(
+                item["relevance"] == "unrelated_not_scored"
+                for item in report["evidence"]
+            )
+        )
         self.assertEqual(report["live_research"], "partial")
         self.assertEqual(report["risk_category"], "Insufficient evidence")
         self.assertEqual(report["risk_assessment_status"], "insufficient_evidence")
@@ -222,6 +227,43 @@ class EvidenceRelevanceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["indicators"][0]["classification"], "public_allegation")
 
 
+    async def test_impersonator_complaints_do_not_create_target_fraud_warning(self) -> None:
+        search = AsyncMock(
+            return_value={
+                "results": [
+                    {
+                        "title": "Criminals impersonate example.com",
+                        "snippet": "Scammers use fake example.com websites to target users.",
+                        "url": "https://consumer-alerts.example.net/lookalike",
+                    }
+                ]
+            }
+        )
+        fetch = AsyncMock(
+            return_value={
+                "results": [
+                    {
+                        "url": "https://example.com/",
+                        "final_url": "https://example.com/",
+                        "title": "Example",
+                        "text": "Official support and contact information.",
+                    }
+                ],
+                "errors": [],
+            }
+        )
+
+        report = await investigate_website("https://example.com", search, fetch)
+
+        self.assertEqual(report["risk_score"], 0)
+        self.assertFalse(
+            any(
+                indicator["classification"] == "public_allegation"
+                for indicator in report["indicators"]
+            )
+        )
+
+
 class EvidenceNormalizationTests(unittest.TestCase):
     def test_canonical_url_removes_fragments_defaults_and_tracking(self) -> None:
         self.assertEqual(
@@ -324,3 +366,51 @@ class EvidenceNormalizationTests(unittest.TestCase):
             ),
             ["https://example.com/?utm_source=search#top"],
         )
+
+    def test_locale_and_article_url_variants_are_deduplicated(self) -> None:
+        items = deduplicate_url_items(
+            [
+                {
+                    "url": "https://news.example.com/en/article/consumer-warning",
+                    "source_type": "search_result",
+                    "provider": "TinyFish Search",
+                    "title": "Consumer warning",
+                    "excerpt": "The same report about a website.",
+                },
+                {
+                    "url": "https://news.example.com/es/article/consumer-warning?hl=es",
+                    "source_type": "search_result",
+                    "provider": "TinyFish Search",
+                    "title": "Aviso al consumidor",
+                    "excerpt": "Translated report.",
+                },
+                {
+                    "url": "https://different-news.example.net/story/consumer-warning",
+                    "source_type": "search_result",
+                    "provider": "TinyFish Search",
+                    "title": "Consumer warning",
+                    "excerpt": "A genuinely different publication.",
+                },
+            ]
+        )
+
+        self.assertEqual(len(items), 2)
+
+    def test_official_target_source_is_prioritized_before_third_party_results(self) -> None:
+        items = deduplicate_url_items(
+            [
+                {
+                    "url": "https://news.example.net/report",
+                    "source_type": "search_result",
+                    "title": "Industry report",
+                },
+                {
+                    "url": "https://www.example.com/security",
+                    "source_type": "search_result",
+                    "title": "Official security page",
+                },
+            ],
+            target_url="https://example.com",
+        )
+
+        self.assertEqual(items[0]["url"], "https://www.example.com/security")

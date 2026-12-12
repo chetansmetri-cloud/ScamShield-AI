@@ -25,6 +25,10 @@ source control:
 | `SCAMSHIELD_ALLOWED_HOSTS` | Required outside local development | Comma-separated exact hostnames accepted by FastAPI; default is local development hosts only |
 | `GEMINI_API_KEY` | Optional | Enables consent-based Gemini interpretation |
 | `GEMINI_MODEL` | Optional | Gemini model name |
+| `NEBIUS_API_KEY` | Optional | Nebius Token Factory bearer token for optional evidence explanations |
+| `NEBIUS_MODEL` | Optional | Open-model identifier; defaults to `openai/gpt-oss-120b` |
+| `NEBIUS_BASE_URL` | Optional | OpenAI-compatible Nebius API base URL; defaults to `https://api.tokenfactory.nebius.com/v1` |
+| `NEBIUS_TIMEOUT_SECONDS` | Optional | Nebius request timeout in seconds; defaults to 20 |
 | `TESSERACT_CMD` | Optional | Tesseract executable path when not on `PATH` |
 
 Install operating-system dependencies for Python, Tesseract OCR, and OpenCV
