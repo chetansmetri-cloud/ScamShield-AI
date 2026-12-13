@@ -664,6 +664,39 @@ def render_report(report: dict[str, Any]) -> None:
             else:
                 render_risk_gauge(report)
 
+    nebius = report.get("nebius_explanation")
+    if isinstance(nebius, dict):
+        render_section_title(
+            "Nebius AI Explanation",
+            "Supplementary AI interpretation. The original rule-based risk score is unchanged.",
+        )
+        if nebius.get("status") == "available":
+            st.info(nebius.get("assessment", "No assessment returned."))
+            st.caption(
+                f"{nebius.get('provider', 'Nebius')} \u00b7 "
+                f"{nebius.get('model', 'Model unavailable')}"
+            )
+            for interpretation in nebius.get("interpretations", []):
+                st.write(f"\u2022 {interpretation}")
+            if nebius.get("cited_evidence"):
+                with st.expander("Nebius cited evidence"):
+                    for item in nebius["cited_evidence"]:
+                        st.write(
+                            f"{item.get('index', '')}: "
+                            f"{item.get('title', item.get('url', 'Evidence'))}"
+                        )
+            if nebius.get("unknowns"):
+                st.markdown("**Unknowns and limitations**")
+                for item in nebius["unknowns"]:
+                    st.write(f"- {item}")
+            st.caption("Nebius AI does not change the original risk score.")
+        else:
+            st.warning(
+                "Nebius explanation is unavailable: "
+                + str(nebius.get("reason", "Unknown reason"))
+            )
+            st.caption("The original rule-based report remains available.")
+
     indicators = report.get("indicators", [])
     groups = [
         ("Verified facts", [item for item in indicators if item.get("classification") == "verified_fact"]),
@@ -1010,7 +1043,7 @@ def run_investigation(mode: str) -> None:
             if not url:
                 st.warning("Enter a website URL to continue.")
                 return
-            report = api_call("POST", "/api/investigations/website", json={"url": url})
+            report = api_call("POST", "/api/investigations/website", json={"url": url, "include_ai_explanation": True})
         elif mode == "Offer":
             company = st.session_state.get("job_company", "").strip()
             description = st.session_state.get("job_description", "").strip()
