@@ -27,3 +27,12 @@ __pycache__/
 # Protect API keys and local secrets
 /.env
 
+
+# Fetch.ai agent virtual environment
+.venv-agent/
+
+# Fetch.ai agent virtual environment
+.venv-agent/
+
+# Local demo recordings
+/artifacts/
