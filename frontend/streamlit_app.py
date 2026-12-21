@@ -11,10 +11,15 @@ from urllib.parse import quote, urlsplit
 import httpx
 import plotly.graph_objects as go
 import streamlit as st
+
+APP_ROOT = Path(__file__).resolve().parent.parent
+import sys
+if str(APP_ROOT) not in sys.path:
+    sys.path.insert(0, str(APP_ROOT))
+
 from frontend.api_client import authorization_headers
 
 API_BASE_URL = os.getenv("SCAMSHIELD_API_URL", "http://127.0.0.1:8000").rstrip("/")
-APP_ROOT = Path(__file__).resolve().parent.parent
 NAVIGATION = [
     "Overview",
     "New investigation",
