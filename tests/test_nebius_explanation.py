@@ -76,6 +76,8 @@ class NebiusExplanationTests(unittest.IsolatedAsyncioTestCase):
                 result = await generate_nebius_explanation(self.report)
 
         self.assertEqual(result["status"], "available")
+        self.assertIsInstance(result["latency_ms"], int)
+        self.assertGreaterEqual(result["latency_ms"], 0)
         self.assertEqual(result["original_risk_score"], 8)
         self.assertFalse(result["rule_based_score_changed"])
         self.assertEqual(result["cited_evidence"][0]["index"], 0)

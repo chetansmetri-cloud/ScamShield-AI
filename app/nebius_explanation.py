@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import time
 from typing import Any
 
 import httpx
@@ -142,6 +143,7 @@ async def generate_nebius_explanation(
     }
 
     endpoint = f"{configuration['base_url']}/chat/completions"
+    request_started = time.perf_counter()
     try:
         async with httpx.AsyncClient(
             timeout=configuration["timeout"],
@@ -188,6 +190,8 @@ async def generate_nebius_explanation(
             type(exc).__name__,
         )
         return _unavailable_result(model, "request_failed")
+
+    latency_ms = round((time.perf_counter() - request_started) * 1000)
 
     if response.status_code == 429:
         logger.warning(
@@ -243,6 +247,7 @@ async def generate_nebius_explanation(
         "status": "available",
         "provider": "Nebius Token Factory",
         "model": model,
+        "latency_ms": latency_ms,
         "label": "AI-generated interpretation — not a verified fact",
         "assessment": output.assessment,
         "interpretations": output.interpretations,

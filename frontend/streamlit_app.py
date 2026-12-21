@@ -674,7 +674,8 @@ def render_report(report: dict[str, Any]) -> None:
             st.info(nebius.get("assessment", "No assessment returned."))
             st.caption(
                 f"{nebius.get('provider', 'Nebius')} \u00b7 "
-                f"{nebius.get('model', 'Model unavailable')}"
+                f"{nebius.get('model', 'Model unavailable')} \u00b7 "
+                f"{nebius.get('latency_ms', 'N/A')} ms"
             )
             for interpretation in nebius.get("interpretations", []):
                 st.write(f"\u2022 {interpretation}")
